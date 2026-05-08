@@ -32,21 +32,21 @@ uv tool install .
 
 ## Commands
 
-| Command | Alias | Purpose |
-| --- | --- | --- |
-| `wt clone <url>` | `wt c` | Clone a repo into a wt-managed worktree project. |
-| `wt new <name>` | `wt n` | Create a new empty project. |
-| `wt add [branch]` | `wt a` | Add a worktree, prompting for a branch if omitted. |
-| `wt add <branch> -b [start]` | `wt a` | Create a branch and worktree. |
-| `wt remove [branch]` | `wt r` | Remove a worktree, or select one interactively. |
-| `wt list` | `wt l` | List managed worktrees. |
-| `wt fetch` | `wt f` | Fetch/prune configured remotes. |
-| `wt init` | | Convert a normal checkout into a wt-managed project. |
-| `wt deinit` | | Convert a wt-managed project back to a normal checkout. |
-| `wt abort` | | Recover the latest incomplete topology operation. |
-| `wt doctor` | | Check layout, worktrees, refs, state, hooks, and CAS objects. |
-| `wt stash ...` | | Manage searchable wt stashes. |
-| `wt config ...` | | Inspect and edit configuration. |
+| Command                      | Alias  | Purpose                                                       |
+| ---------------------------- | ------ | ------------------------------------------------------------- |
+| `wt clone <url>`             | `wt c` | Clone a repo into a wt-managed worktree project.              |
+| `wt new <name>`              | `wt n` | Create a new empty project.                                   |
+| `wt add [branch]`            | `wt a` | Add a worktree, prompting for a branch if omitted.            |
+| `wt add <branch> -b [start]` | `wt a` | Create a branch and worktree.                                 |
+| `wt remove [branch]`         | `wt r` | Remove a worktree, or select one interactively.               |
+| `wt list`                    | `wt l` | List managed worktrees.                                       |
+| `wt fetch`                   | `wt f` | Fetch/prune configured remotes.                               |
+| `wt init`                    |        | Convert a normal checkout into a wt-managed project.          |
+| `wt deinit`                  |        | Convert a wt-managed project back to a normal checkout.       |
+| `wt abort`                   |        | Recover the latest incomplete topology operation.             |
+| `wt doctor`                  |        | Check layout, worktrees, refs, state, hooks, and CAS objects. |
+| `wt stash ...`               |        | Manage searchable wt stashes.                                 |
+| `wt config ...`              |        | Inspect and edit configuration.                               |
 
 ## Worktrees
 

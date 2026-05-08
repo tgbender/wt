@@ -27,20 +27,20 @@ The tool should preserve the compact workflow and shorthand command names while 
 
 ## Command Surface
 
-| Command | Alias | Purpose |
-| --- | --- | --- |
-| `wt clone <url> [--remote name]... [--own]` | `wt c` | Clone a remote repository into the bare worktree layout. |
-| `wt new <name> [--remote name]...` | `wt n` | Create a new project with an empty bare repo and initial worktree. |
-| `wt add <branch> [-b [<start-point>]]` | `wt a` | Add an existing branch worktree, or create a branch and worktree. |
-| `wt remove [<branch>] [-b] [-f] [--discard]` | `wt r` | Remove a worktree, optionally deleting the branch. |
-| `wt list` | `wt l` | List worktrees with branch, commit, path, and clean/dirty status. |
-| `wt fetch` | `wt f` | Fetch/prune configured remotes, tolerating partial remote failures. |
-| `wt init [--dry-run] [-y] [--plan] [--apply] [--apply-plan id]` | none | Convert a normal clone into the bare worktree layout. |
-| `wt deinit [branch] [--dry-run] [-y] [--stash-dirty] [--remove-extra]` | none | Convert a bare layout back to a normal checkout. |
-| `wt abort` | none | Abort and restore the latest incomplete wt operation. |
-| `wt doctor` | none | Validate layout, worktree registrations, and state metadata. |
-| `wt stash <subcommand>` | none | Manage named wt stashes with SQLite metadata and Git object refs. |
-| `wt config <subcommand>` | none | Inspect and edit layered TOML configuration. |
+| Command                                                                | Alias  | Purpose                                                             |
+| ---------------------------------------------------------------------- | ------ | ------------------------------------------------------------------- |
+| `wt clone <url> [--remote name]... [--own]`                            | `wt c` | Clone a remote repository into the bare worktree layout.            |
+| `wt new <name> [--remote name]...`                                     | `wt n` | Create a new project with an empty bare repo and initial worktree.  |
+| `wt add <branch> [-b [<start-point>]]`                                 | `wt a` | Add an existing branch worktree, or create a branch and worktree.   |
+| `wt remove [<branch>] [-b] [-f] [--discard]`                           | `wt r` | Remove a worktree, optionally deleting the branch.                  |
+| `wt list`                                                              | `wt l` | List worktrees with branch, commit, path, and clean/dirty status.   |
+| `wt fetch`                                                             | `wt f` | Fetch/prune configured remotes, tolerating partial remote failures. |
+| `wt init [--dry-run] [-y] [--plan] [--apply] [--apply-plan id]`        | none   | Convert a normal clone into the bare worktree layout.               |
+| `wt deinit [branch] [--dry-run] [-y] [--stash-dirty] [--remove-extra]` | none   | Convert a bare layout back to a normal checkout.                    |
+| `wt abort`                                                             | none   | Abort and restore the latest incomplete wt operation.               |
+| `wt doctor`                                                            | none   | Validate layout, worktree registrations, and state metadata.        |
+| `wt stash <subcommand>`                                                | none   | Manage named wt stashes with SQLite metadata and Git object refs.   |
+| `wt config <subcommand>`                                               | none   | Inspect and edit layered TOML configuration.                        |
 
 Aliases are first-class and should be documented in help output.
 
