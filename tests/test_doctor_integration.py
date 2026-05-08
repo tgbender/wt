@@ -133,3 +133,23 @@ def test_doctor_detects_missing_cas_object(
     assert "missing-cas-object" in result.output
     findings = db_rows(wt_project, "doctor_findings")
     assert any(row["code"] == "missing-cas-object" for row in findings)
+
+
+def test_doctor_detects_missing_stash_patch(
+    runner: CliRunner,
+    wt_project: Path,
+    chdir: Callable[[Path], None],
+) -> None:
+    chdir(wt_project / "main")
+    (wt_project / "main" / "README.md").write_text("tracked patch\n", encoding="utf-8")
+    save = runner.invoke(app, ["stash"], catch_exceptions=False)
+    assert save.exit_code == 0, save.output
+    patch = db_rows(wt_project, "stash_patches")[0]
+    (wt_project / ".wt" / patch["path"]).unlink()
+
+    result = runner.invoke(app, ["doctor"], catch_exceptions=False)
+
+    assert result.exit_code == 1
+    assert "missing-stash-patch" in result.output
+    findings = db_rows(wt_project, "doctor_findings")
+    assert any(row["code"] == "missing-stash-patch" for row in findings)

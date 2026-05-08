@@ -27,6 +27,15 @@ def stash_rows(project: Path) -> list[sqlite3.Row]:
         conn.close()
 
 
+def stash_patch_rows(project: Path) -> list[sqlite3.Row]:
+    conn = sqlite3.connect(project / ".wt" / "repo.db")
+    conn.row_factory = sqlite3.Row
+    try:
+        return conn.execute("SELECT * FROM stash_patches ORDER BY stash_id").fetchall()
+    finally:
+        conn.close()
+
+
 def test_remove_force_auto_stashes_dirty_tracked_and_untracked(
     runner: CliRunner,
     wt_project: Path,
@@ -158,12 +167,67 @@ def test_stash_pop_marks_record_dropped_after_apply(
     assert rows[0]["applied_at"] is not None
     assert rows[0]["dropped_at"] is not None
     assert rows[0]["name"] == "manual-wip"
+    assert stash_patch_rows(wt_project)[0]["stash_id"] == rows[0]["id"]
     assert git(wt_project, "--git-dir", ".bare", "show-ref", "--verify", rows[0]["stash_ref"]).returncode == 0
     assert runner.invoke(app, ["stash", "list"], catch_exceptions=False).stdout.count("manual-wip") == 0
     assert runner.invoke(app, ["stash", "list", "--all"], catch_exceptions=False).exit_code == 0
     plan = transactions.latest_plan_for_repo("stash-pop", wt_project, states=("applied",))
     assert plan is not None
     assert plan.plan["stash_id"] == rows[0]["id"]
+
+
+def test_bare_stash_auto_saves_with_untracked_and_metadata(
+    runner: CliRunner,
+    wt_project: Path,
+    chdir: Callable[[Path], None],
+) -> None:
+    chdir(wt_project / "main")
+    (wt_project / "main" / "README.md").write_text("dirty\n", encoding="utf-8")
+    (wt_project / "main" / "scratch.txt").write_text("scratch\n", encoding="utf-8")
+
+    result = runner.invoke(app, ["stash"], catch_exceptions=False)
+
+    assert result.exit_code == 0, result.output
+    assert git(wt_project / "main", "status", "--porcelain").stdout == ""
+    rows = stash_rows(wt_project)
+    assert len(rows) == 1
+    assert result.stdout.strip() == rows[0]["id"]
+    assert rows[0]["branch"] == "main"
+    assert rows[0]["base_commit"]
+    assert rows[0]["created_at"]
+    assert rows[0]["include_untracked"] == 1
+    assert "scratch.txt" in rows[0]["status_summary"]
+    patches = stash_patch_rows(wt_project)
+    assert len(patches) == 1
+    assert patches[0]["stash_id"] == rows[0]["id"]
+    patch_path = wt_project / ".wt" / patches[0]["path"]
+    assert patch_path.is_file()
+    assert b"README.md" in patch_path.read_bytes()
+
+
+def test_bare_stash_can_save_tracked_only_with_options(
+    runner: CliRunner,
+    wt_project: Path,
+    chdir: Callable[[Path], None],
+) -> None:
+    chdir(wt_project / "main")
+    (wt_project / "main" / "README.md").write_text("dirty\n", encoding="utf-8")
+    (wt_project / "main" / "scratch.txt").write_text("scratch\n", encoding="utf-8")
+
+    result = runner.invoke(
+        app,
+        ["stash", "--name", "tracked-wip", "--message", "tracked only", "--tag", "manual", "--tracked-only"],
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 0, result.output
+    assert (wt_project / "main" / "scratch.txt").read_text(encoding="utf-8") == "scratch\n"
+    rows = stash_rows(wt_project)
+    assert len(rows) == 1
+    assert rows[0]["name"] == "tracked-wip"
+    assert rows[0]["message"] == "tracked only"
+    assert rows[0]["tags"] == "manual"
+    assert rows[0]["include_untracked"] == 0
 
 
 def test_stash_pop_refuses_already_applied_stash(

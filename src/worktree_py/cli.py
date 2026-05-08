@@ -9,7 +9,11 @@ import typer
 from worktree_py import core
 
 app = typer.Typer(add_completion=False, help="Git worktree manager using a bare repository layout.")
-stash_app = typer.Typer(help="Manage wt named stashes backed by .wt/repo.db.")
+stash_app = typer.Typer(
+    help="Manage wt named stashes backed by .wt/repo.db.",
+    invoke_without_command=True,
+    no_args_is_help=False,
+)
 config_app = typer.Typer(help="Inspect and edit worktree-py configuration.")
 app.add_typer(stash_app, name="stash")
 app.add_typer(config_app, name="config")
@@ -32,6 +36,26 @@ RemoteOpt = Annotated[
     list[str] | None,
     typer.Option("--remote", "-r", help="Remote name from config, or name=url. May be provided multiple times."),
 ]
+
+
+@stash_app.callback(invoke_without_command=True)
+def stash_default_command(
+    ctx: typer.Context,
+    name: Annotated[str | None, typer.Option("--name", "-n", help="Name for bare `wt stash` auto-save.")] = None,
+    message: Annotated[
+        str | None, typer.Option("--message", "-m", help="Longer stash message for bare `wt stash` auto-save.")
+    ] = None,
+    tag: Annotated[
+        list[str] | None, typer.Option("--tag", "-t", help="Searchable tag for bare `wt stash`. May be repeated.")
+    ] = None,
+    tracked_only: Annotated[
+        bool, typer.Option("--tracked-only", help="Do not include untracked or ignored files in bare `wt stash`.")
+    ] = False,
+) -> None:
+    if ctx.invoked_subcommand is not None:
+        return
+    stash_id = _handle(core.stash_save, name, not tracked_only, message, tags=tag or [])
+    typer.echo(stash_id)
 
 
 @app.command("clone", help="Clone a remote repository into the wt bare layout. Alias: c.")
@@ -69,7 +93,7 @@ def new_alias(name: str, remote: RemoteOpt = None) -> None:
 
 @app.command("add", help="Add a branch worktree, optionally creating the branch. Alias: a.")
 def add_command(
-    branch: Annotated[str, typer.Argument(help="Branch name.")],
+    branch: Annotated[str | None, typer.Argument(help="Branch name. Omit to prompt interactively.")] = None,
     create: Annotated[bool, typer.Option("--branch", "-b", help="Create the branch.")] = False,
     start_point: Annotated[str | None, typer.Argument(help="Optional start point when using -b.")] = None,
 ) -> None:
@@ -79,7 +103,7 @@ def add_command(
 
 @app.command("a", help="Alias for add.")
 def add_alias(
-    branch: str,
+    branch: str | None = None,
     create: Annotated[bool, typer.Option("--branch", "-b")] = False,
     start_point: str | None = None,
 ) -> None:

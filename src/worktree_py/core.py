@@ -23,7 +23,7 @@ from rich.console import Console
 from rich.table import Table
 
 from worktree_py import state, transactions
-from worktree_py.atomic import atomic_write_text
+from worktree_py.atomic import atomic_write_bytes, atomic_write_text
 from worktree_py.fs_safety import (
     UnsafePathError,
     ensure_safe_move_source,
@@ -36,6 +36,7 @@ from worktree_py.path_policy import PathPolicyError, portable_key, validate_port
 
 console = Console(stderr=True)
 stdout_console = Console()
+ORPHAN_START_POINT = "__wt_orphan__"
 
 
 class WtError(RuntimeError):
@@ -422,6 +423,10 @@ def cas_root(project: Project) -> Path:
     return project.wt_dir / "objects" / "sha256"
 
 
+def patches_dir(project: Project) -> Path:
+    return project.wt_dir / "patches"
+
+
 def branch_path(branch: str, config: Config) -> Path:
     try:
         validate_portable_path(branch)
@@ -771,8 +776,10 @@ def new(name: str, remote_specs: list[str]) -> Path:
     return target
 
 
-def add(branch: str, create: bool, start_point: str | None, cwd: Path | None = None) -> Path:
+def add(branch: str | None, create: bool, start_point: str | None, cwd: Path | None = None) -> Path:
     project = find_project(cwd)
+    if branch is None:
+        branch, create, start_point = prompt_add_args(project, create, start_point, cwd or Path.cwd())
     config = load_effective_config(project)
     existing = find_worktree_for_branch(project, branch)
     if existing is not None:
@@ -783,9 +790,12 @@ def add(branch: str, create: bool, start_point: str | None, cwd: Path | None = N
     ensure_target_available(project, target)
     source = current_managed_worktree(project, cwd or Path.cwd())
     plan_start_point = start_point
+    if start_point == ORPHAN_START_POINT:
+        plan_start_point = None
     if (
         create
         and plan_start_point is None
+        and start_point != ORPHAN_START_POINT
         and (source_branch := current_branch(cwd or Path.cwd()))
         and branch_exists(project, source_branch)
     ):
@@ -842,6 +852,63 @@ def add(branch: str, create: bool, start_point: str | None, cwd: Path | None = N
         raise
     transactions.mark_plan_applied(plan.id)
     return target
+
+
+def prompt_add_args(
+    project: Project,
+    create: bool,
+    start_point: str | None,
+    cwd: Path,
+) -> tuple[str, bool, str | None]:
+    branch = typer.prompt("Branch name").strip()
+    if not branch:
+        raise WtError("branch name is required")
+    if not create and not branch_exists(project, branch) and not remote_branch_matches(project, branch):
+        create = typer.confirm(f"Branch {branch!r} does not exist. Create it?", default=True)
+    if create and start_point is None:
+        start_point = prompt_start_point(project, cwd)
+    return branch, create, start_point
+
+
+def prompt_start_point(project: Project, cwd: Path) -> str | None:
+    choices = recent_start_points(project, cwd)
+    if not choices:
+        return None
+    console.print("Start point:")
+    for index, choice in enumerate(choices, start=1):
+        console.print(f"  {index}. {choice}")
+    console.print("  0. orphan branch")
+    answer = str(typer.prompt("Choose start point", default="1")).strip()
+    if answer in {"", "1"}:
+        return choices[0]
+    if answer == "0":
+        return ORPHAN_START_POINT
+    if answer.isdigit() and 1 <= int(answer) <= len(choices):
+        return choices[int(answer) - 1]
+    return answer
+
+
+def recent_start_points(project: Project, cwd: Path, limit: int = 8) -> list[str]:
+    candidates: list[str] = []
+    current = current_branch(cwd)
+    if current and branch_exists(project, current):
+        candidates.append(current)
+    result = run_git(
+        ["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", f"--count={limit * 2}", "refs/heads"],
+        project=project,
+        check=False,
+    )
+    if result.returncode == 0:
+        candidates.extend(line.strip() for line in result.stdout.splitlines() if line.strip())
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for candidate in candidates:
+        if candidate not in seen:
+            seen.add(candidate)
+            ordered.append(candidate)
+        if len(ordered) >= limit:
+            break
+    return ordered
 
 
 def template_plan_paths(project: Project) -> list[str]:
@@ -1153,10 +1220,16 @@ def stash_save_from_worktree(
             "tags": tags,
             "source": source,
             "status_summary": summary,
-            "actions": ["store large untracked files in CAS", "create Git stash commit", "write stash metadata"],
+            "actions": [
+                "store tracked patch backup in wt storage",
+                "store large untracked files in CAS",
+                "create Git stash commit",
+                "write stash metadata",
+            ],
         },
     )
     try:
+        patch = store_tracked_patch(project, stash_id, worktree)
         cas_files = store_large_untracked_files(project, stash_id, worktree) if include_untracked else []
         stash_commit = base_commit
         if stashable_summary(worktree, include_untracked):
@@ -1196,11 +1269,35 @@ def stash_save_from_worktree(
             )
             for file in cas_files:
                 state.insert_stash_file(conn, file)
+            if patch is not None:
+                state.insert_stash_patch(conn, patch)
     except Exception:
         transactions.mark_plan_failed(plan.id)
         raise
     transactions.mark_plan_applied(plan.id)
     return stash_id
+
+
+def store_tracked_patch(project: Project, stash_id: str, worktree: Path) -> state.StashPatch | None:
+    result = run_git(["diff", "--binary", "HEAD"], cwd=worktree, check=False)
+    if result.returncode != 0:
+        raise WtError(result.stderr.strip() or "git diff --binary HEAD failed")
+    content = result.stdout.encode("utf-8")
+    if not content:
+        return None
+    digest = hashlib.sha256(content).hexdigest()
+    relative = Path("patches") / f"{stash_id}.patch"
+    path = project.wt_dir / relative
+    safe_write_path(path, operation="write tracked patch backup")
+    atomic_write_bytes(path, content, permissions=0o600)
+    return state.StashPatch(
+        stash_id=stash_id,
+        path=str(relative),
+        algo="sha256",
+        digest=digest,
+        size=len(content),
+        created_at=state.utc_now(),
+    )
 
 
 def untracked_files(worktree: Path) -> list[Path]:
@@ -1505,6 +1602,32 @@ def doctor() -> int:
                     "corrupt-cas-object",
                     f"CAS object checksum mismatch for stash {file.stash_id}: {file.original_path}",
                     object_path,
+                )
+        for patch in state.list_all_stash_patches(conn):
+            if patch.algo != "sha256":
+                add_finding("error", "unknown-patch-algo", f"unknown patch digest algorithm for stash {patch.stash_id}")
+                continue
+            patch_path = project.wt_dir / patch.path
+            if not patch_path.exists():
+                add_finding(
+                    "error",
+                    "missing-stash-patch",
+                    f"tracked patch backup is missing for stash {patch.stash_id}",
+                    patch_path,
+                )
+            elif patch_path.stat().st_size != patch.size:
+                add_finding(
+                    "error",
+                    "corrupt-stash-patch",
+                    f"tracked patch backup size mismatch for stash {patch.stash_id}",
+                    patch_path,
+                )
+            elif hash_file(patch_path) != patch.digest:
+                add_finding(
+                    "error",
+                    "corrupt-stash-patch",
+                    f"tracked patch backup checksum mismatch for stash {patch.stash_id}",
+                    patch_path,
                 )
         stash_worktree = next((snapshot.path for snapshot in snapshots if Path(snapshot.path).exists()), None)
         normal_stash = run_git(["stash", "list"], cwd=Path(stash_worktree), check=False) if stash_worktree else None

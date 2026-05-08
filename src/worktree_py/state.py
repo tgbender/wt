@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 BUSY_TIMEOUT_MS = 30_000
 
 
@@ -67,6 +67,16 @@ class StashFile:
     size: int | None
     mode: int | None
     mtime: float | None
+
+
+@dataclass(frozen=True)
+class StashPatch:
+    stash_id: str
+    path: str
+    algo: str
+    digest: str
+    size: int
+    created_at: str
 
 
 def utc_now() -> str:
@@ -237,6 +247,26 @@ def migrate_body(conn: sqlite3.Connection) -> None:
             """
         )
         conn.execute("CREATE INDEX idx_stash_files_digest ON stash_files(algo, digest)")
+        conn.execute(
+            "INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('schema_version', ?)",
+            (str(SCHEMA_VERSION),),
+        )
+        version = 4
+    if version < 5:
+        conn.execute(
+            """
+            CREATE TABLE stash_patches (
+                stash_id TEXT PRIMARY KEY,
+                path TEXT NOT NULL,
+                algo TEXT NOT NULL,
+                digest TEXT NOT NULL,
+                size INTEGER NOT NULL,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (stash_id) REFERENCES stashes(id)
+            )
+            """
+        )
+        conn.execute("CREATE INDEX idx_stash_patches_digest ON stash_patches(algo, digest)")
         conn.execute(
             "INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('schema_version', ?)",
             (str(SCHEMA_VERSION),),
@@ -451,6 +481,32 @@ def list_all_stash_files(conn: sqlite3.Connection) -> list[StashFile]:
     ]
 
 
+def insert_stash_patch(conn: sqlite3.Connection, patch: StashPatch) -> None:
+    conn.execute(
+        """
+        INSERT INTO stash_patches (stash_id, path, algo, digest, size, created_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (patch.stash_id, patch.path, patch.algo, patch.digest, patch.size, patch.created_at),
+    )
+
+
+def get_stash_patch(conn: sqlite3.Connection, stash_id: str) -> StashPatch | None:
+    row = conn.execute("SELECT * FROM stash_patches WHERE stash_id = ?", (stash_id,)).fetchone()
+    return _row_to_patch(row) if row is not None else None
+
+
+def list_all_stash_patches(conn: sqlite3.Connection) -> list[StashPatch]:
+    rows = conn.execute(
+        """
+        SELECT *
+        FROM stash_patches
+        ORDER BY stash_id
+        """
+    ).fetchall()
+    return [_row_to_patch(row) for row in rows]
+
+
 def replace_doctor_state(
     conn: sqlite3.Connection,
     snapshots: list[WorktreeSnapshot],
@@ -512,4 +568,15 @@ def _row_to_stash(row: sqlite3.Row) -> StashRecord:
         created_at=str(row["created_at"]),
         applied_at=str(row["applied_at"]) if row["applied_at"] is not None else None,
         dropped_at=str(row["dropped_at"]) if row["dropped_at"] is not None else None,
+    )
+
+
+def _row_to_patch(row: sqlite3.Row) -> StashPatch:
+    return StashPatch(
+        stash_id=str(row["stash_id"]),
+        path=str(row["path"]),
+        algo=str(row["algo"]),
+        digest=str(row["digest"]),
+        size=int(row["size"]),
+        created_at=str(row["created_at"]),
     )

@@ -23,7 +23,7 @@ def test_add_applies_wt_templates_to_new_worktree(
     result = runner.invoke(app, ["add", "feature/templates", "-b"], catch_exceptions=False)
 
     assert result.exit_code == 0, result.output
-    target = Path(result.stdout.strip())
+    target = Path(result.stdout.strip().splitlines()[-1])
     assert (target / ".vscode" / "settings.json").read_text(encoding="utf-8") == '{"editor.formatOnSave": true}\n'
     assert (target / ".env.example").read_text(encoding="utf-8") == "DEBUG=1\n"
     plan = transactions.latest_plan_for_repo("add", wt_project, states=("applied",))
@@ -47,7 +47,7 @@ def test_templates_preserve_file_and_directory_symlinks(
     result = runner.invoke(app, ["add", "feature/template-links", "-b"], catch_exceptions=False)
 
     assert result.exit_code == 0, result.output
-    target = Path(result.stdout.strip())
+    target = Path(result.stdout.strip().splitlines()[-1])
     assert (target / "nested" / "real" / "file.txt").read_text(encoding="utf-8") == "template\n"
     assert (target / "nested" / "link-file").is_symlink()
     assert (target / "nested" / "link-file").readlink() == Path("real/file.txt")
@@ -68,7 +68,7 @@ def test_templates_do_not_overwrite_existing_files(
     result = runner.invoke(app, ["add", "feature/no-overwrite", "-b"], catch_exceptions=False)
 
     assert result.exit_code == 0, result.output
-    target = Path(result.stdout.strip())
+    target = Path(result.stdout.strip().splitlines()[-1])
     assert (target / "README.md").read_text(encoding="utf-8") == "# demo\n"
 
 
@@ -86,6 +86,59 @@ def test_add_branch_from_unborn_new_project_uses_orphan_worktree(
     result = runner.invoke(app, ["add", "feature/empty", "-b"], catch_exceptions=False)
 
     assert result.exit_code == 0, result.output
-    target = Path(result.stdout.strip())
+    target = Path(result.stdout.strip().splitlines()[-1])
     assert target == project / "feature" / "empty"
     assert (target / ".git").is_file()
+
+
+def test_add_without_branch_prompts_for_branch_and_parent(
+    runner: CliRunner,
+    wt_project: Path,
+    chdir: Callable[[Path], None],
+) -> None:
+    chdir(wt_project / "main")
+
+    result = runner.invoke(app, ["add", "-b"], input="feat-prompt\n1\n", catch_exceptions=False)
+
+    assert result.exit_code == 0, result.output
+    target = Path(result.stdout.strip().splitlines()[-1])
+    assert target == wt_project / "feat-prompt"
+    plan = transactions.latest_plan_for_repo("add", wt_project, states=("applied",))
+    assert plan is not None
+    assert plan.plan["branch"] == "feat-prompt"
+    assert plan.plan["start_point"] == "main"
+
+
+def test_add_without_branch_can_prompt_to_create_missing_branch(
+    runner: CliRunner,
+    wt_project: Path,
+    chdir: Callable[[Path], None],
+) -> None:
+    chdir(wt_project / "main")
+
+    result = runner.invoke(app, ["add"], input="feat-create\ny\n1\n", catch_exceptions=False)
+
+    assert result.exit_code == 0, result.output
+    target = Path(result.stdout.strip().splitlines()[-1])
+    assert target == wt_project / "feat-create"
+    plan = transactions.latest_plan_for_repo("add", wt_project, states=("applied",))
+    assert plan is not None
+    assert plan.plan["create"] is True
+    assert plan.plan["start_point"] == "main"
+
+
+def test_add_without_branch_can_prompt_for_orphan_parent(
+    runner: CliRunner,
+    wt_project: Path,
+    chdir: Callable[[Path], None],
+) -> None:
+    chdir(wt_project / "main")
+
+    result = runner.invoke(app, ["add", "-b"], input="feat-orphan\n0\n", catch_exceptions=False)
+
+    assert result.exit_code == 0, result.output
+    target = Path(result.stdout.strip().splitlines()[-1])
+    assert target == wt_project / "feat-orphan"
+    plan = transactions.latest_plan_for_repo("add", wt_project, states=("applied",))
+    assert plan is not None
+    assert plan.plan["start_point"] is None

@@ -1,51 +1,188 @@
-# worktree-py
+# wt
 
-Python Git worktree manager using a bare repository pattern. Clone once, check out many.
+`wt` is a Python CLI for working in Git branches as separate directories.
 
-This project is intended to provide a `wt` command with established shorthand commands, a Typer CLI, Rich/prompt-toolkit interactive flows, and system `git` as the source of truth.
+It is built around a compact workflow:
+
+```sh
+wt c git@github.com:tgbender/project.git
+cd project/main
+wt a feat-login -b
+wt l
+wt r feat-login -b -f
+```
+
+The PyPI package name is `tgbender-wt`; the installed command is `wt`.
 
 ## Status
 
-Initial Python implementation is in place following [docs/SPEC.md](docs/SPEC.md). The CLI provides `clone`/`c`,
-`new`/`n`, `add`/`a`, `remove`/`r`, `list`/`l`, `fetch`/`f`, `init`, `doctor`, and SQLite-backed
-`stash` management. Config is layered from XDG global TOML, optional tracked project TOML, and local untracked
-project TOML.
+`0.1.0` is usable alpha software. The core flows are covered by integration tests and dogfooding, especially dirty worktree removal, stash recovery, templates, config, init/deinit recovery, and `wt doctor`.
 
-## Intended Usage
+## Install
 
 ```sh
-wt c git@git.host:user/project.git
-cd project/main
-wt a feature/auth -b
-wt l
-wt r feature/auth -b
+uv tool install tgbender-wt
 ```
 
+From a local checkout:
+
 ```sh
-wt stash save auth-wip -u
+uv tool install .
+```
+
+## Commands
+
+| Command | Alias | Purpose |
+| --- | --- | --- |
+| `wt clone <url>` | `wt c` | Clone a repo into a wt-managed worktree project. |
+| `wt new <name>` | `wt n` | Create a new empty project. |
+| `wt add [branch]` | `wt a` | Add a worktree, prompting for a branch if omitted. |
+| `wt add <branch> -b [start]` | `wt a` | Create a branch and worktree. |
+| `wt remove [branch]` | `wt r` | Remove a worktree, or select one interactively. |
+| `wt list` | `wt l` | List managed worktrees. |
+| `wt fetch` | `wt f` | Fetch/prune configured remotes. |
+| `wt init` | | Convert a normal checkout into a wt-managed project. |
+| `wt deinit` | | Convert a wt-managed project back to a normal checkout. |
+| `wt abort` | | Recover the latest incomplete topology operation. |
+| `wt doctor` | | Check layout, worktrees, refs, state, hooks, and CAS objects. |
+| `wt stash ...` | | Manage searchable wt stashes. |
+| `wt config ...` | | Inspect and edit configuration. |
+
+## Worktrees
+
+Create a new branch from the current worktree:
+
+```sh
+wt a feat-login -b
+```
+
+Prompt for a branch and parent:
+
+```sh
+wt a -b
+```
+
+Create from a specific start point:
+
+```sh
+wt a fix-prod -b origin/main
+```
+
+Check out an existing branch:
+
+```sh
+wt a release-2026-05
+```
+
+Branches map to paths using the configured path style:
+
+```toml
+branch_path_style = "nested" # feat/login -> feat/login
+branch_path_style = "flat"   # feat/login -> feat_login
+flat_separator = "_"
+```
+
+## Remove Without Losing Work
+
+`wt remove` is conservative by default.
+
+```sh
+wt r
+wt r feat-login
+wt r feat-login -f
+wt r feat-login -b -f
+wt r feat-login --discard
+```
+
+- No branch argument opens an interactive selector.
+- `-f` / `--force` auto-saves dirty tracked, untracked, and ignored files into a wt stash before removing the worktree.
+- `-b` / `--branch` also deletes the Git branch.
+- `--discard` / `--no-save` is the explicit destructive option.
+
+So `wt r feat-login -b -f` means: save dirty work if needed, remove the worktree, then delete the branch.
+
+## Stash
+
+`wt stash` stores metadata in SQLite so stashes are named, searchable, and tied back to branches/worktrees.
+
+```sh
+wt stash
+wt stash --name login-wip -m "before cleanup" -t login
+wt stash save login-wip -u -m "before cleanup" -t login
 wt stash list
-wt stash search auth
-wt stash apply auth-wip
-wt r                   # select a worktree interactively
-wt r feature/auth -f      # auto-saves dirty changes into .wt/repo.db-backed stash metadata
-wt r feature/auth --discard
+wt stash search login
+wt stash show login-wip
+wt stash apply login-wip
+wt stash drop login-wip
+```
+
+Bare `wt stash` is the auto flow: it saves tracked, untracked, and ignored changes using the current branch as the default name. Use `--tracked-only` if you only want tracked modifications.
+
+Tracked changes are stored behind private Git refs under `refs/wt-stash/<id>` and backed up as binary patches under `.wt/patches/`.
+Large untracked or ignored files over 4 MiB are stored in wt CAS under `.wt/objects/sha256/`.
+
+`drop` and `pop` hide stashes from default listings but keep the backend data recoverable by id:
+
+```sh
+wt stash list --all
+wt stash apply <id> --dropped
+```
+
+## Init, Deinit, Abort
+
+Convert a normal checkout:
+
+```sh
 wt init --plan
 wt init --apply -y
-wt abort
-wt config show
-wt config set branch_path_style flat
-wt deinit --plan
-wt deinit --apply -y
-wt deinit --stash-dirty --remove-extra -y
-wt doctor
 ```
 
-Project-local templates can be placed under `.wt/templates/`; files there are copied into newly added worktrees
-without overwriting existing files.
+Convert back:
 
-Large untracked files over 4 MiB are stored outside Git stash objects in wt CAS under `.wt/objects/sha256/` and
-restored by `wt stash apply` / `wt stash pop`. `wt stash drop` and `wt stash pop` hide stashes from default
-listings but keep backend refs and CAS data recoverable with `wt stash apply <id> --dropped`.
+```sh
+wt deinit --plan
+wt deinit --apply -y
+```
+
+Recover an interrupted topology operation:
+
+```sh
+wt abort
+```
+
+Topology-changing commands use preflight checks, persisted plans, transaction records, and recovery manifests. `wt doctor` is the first thing to run when a project looks inconsistent.
+
+## Config
+
+Configuration is TOML and layered from global to project-local:
+
+```sh
+wt config init
+wt config show
+wt config get branch_path_style
+wt config set branch_path_style flat
+```
+
+Common config:
+
+```toml
+branch_path_style = "flat"
+flat_separator = "-"
+default_remotes = "prompt"
+
+[remotes]
+github = "git@github.com:tgbender/${project}.git"
+```
+
+## Templates
+
+Files in `.wt/templates/` are copied into new worktrees without overwriting existing files. Symlinks are preserved.
+
+```text
+.wt/templates/
+  .env.example
+  .vscode/settings.json
+```
 
 ## Development
 
@@ -54,9 +191,14 @@ mise run setup
 mise run check
 ```
 
-## Packaging
+Direct checks:
 
-The PyPI distribution is `tgbender-wt`; it installs the `wt` command.
+```sh
+uv run pytest
+uv run --with ruff ruff check .
+uv run mypy src
+uv build
+```
 
 ## License
 
