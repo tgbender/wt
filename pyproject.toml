@@ -1,0 +1,60 @@
+[project]
+name = "tgbender-wt"
+version = "0.1.0"
+description = "Python Git worktree manager using a bare repository layout."
+authors = [{ name = "Travis Bender" }]
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+keywords = ["git", "worktree", "dotfiles", "cli"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Operating System :: MacOS",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Software Development :: Version Control :: Git",
+  "Topic :: Utilities",
+]
+dependencies = [
+  "platformdirs>=4.0,<5.0",
+  "prompt-toolkit>=3.0,<4.0",
+  "rich>=14.0,<15.0",
+  "tomlkit>=0.14.0,<0.15.0",
+  "typer>=0.20,<1.0",
+]
+
+[project.scripts]
+wt = "worktree_py.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.11.3,<0.12.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "worktree_py"
+
+[dependency-groups]
+dev = ["mypy>=1.0,<2.0", "pytest>=9.0.3,<10.0.0", "pytest-subprocess>=1.5,<2.0"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+markers = ["cli: tests that invoke the installed wt CLI"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = [
+  "B008", # typer.Argument/Option in defaults is the intended Typer pattern
+]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+exclude = ["tests/"]
